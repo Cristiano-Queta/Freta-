@@ -1,0 +1,25 @@
+rules_version = '2';
+service cloud.firestore {
+ match /databases/{database}/documents {
+  function signedIn(){return request.auth != null;}
+  function isOwner(uid){return signedIn() && request.auth.uid == uid;}
+  function validFreight(){return request.resource.data.keys().hasAll(['ownerId','origin','destination','cargo','weight','vehicle','status','createdAt']) && request.resource.data.ownerId == request.auth.uid && request.resource.data.weight is number && request.resource.data.weight > 0 && request.resource.data.weight <= 1000 && request.resource.data.status == 'open';}
+  match /freights/{id} {
+   allow create: if signedIn() && validFreight();
+   allow read: if signedIn() && (resource.data.ownerId == request.auth.uid || resource.data.status == 'open' || resource.data.transporterId == request.auth.uid || resource.data.driverId == request.auth.uid);
+   allow update: if signedIn() && (
+    (resource.data.status == 'open' && request.resource.data.status == 'accepted' && request.resource.data.transporterId == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','transporterId'])) ||
+    (resource.data.transporterId == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','driverId']) && request.resource.data.status in ['pickup','in_transit','delivered']) ||
+    (resource.data.ownerId == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','description']) && request.resource.data.status in ['cancelled','open'])
+   );
+   allow delete: if false;
+  }
+  match /vehicles/{id} {
+   allow create: if signedIn() && request.resource.data.ownerId == request.auth.uid && request.resource.data.capacity is number && request.resource.data.capacity > 0 && request.resource.data.capacity <= 1000;
+   allow read: if signedIn() && (resource.data.ownerId == request.auth.uid || resource.data.status == 'available');
+   allow update, delete: if signedIn() && resource.data.ownerId == request.auth.uid;
+  }
+  match /users/{uid} {allow read,write: if isOwner(uid);}
+  match /{document=**} {allow read,write: if false;}
+ }
+}
