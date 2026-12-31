@@ -1,0 +1,6 @@
+{
+  "name": "FRETA JÁ",
+  "description": "App tipo Yango para transporte pesado em Angola que elimina camiões vazios com busca inteligente de fretes na rota.",
+  "requestFramePermissions": ["geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
