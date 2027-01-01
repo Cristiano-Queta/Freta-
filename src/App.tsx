@@ -1,304 +1,42 @@
-import React, { useState, useEffect } from 'react';
-import { ScreenMode, Truck, RouteOpportunity } from './types';
-import { MOCK_TRUCKS, INITIAL_OPPORTUNITIES } from './data/mockData';
-import { InteractiveMap } from './components/InteractiveMap';
-import { ClientScreen } from './components/ClientScreen';
-import { TransporterScreen } from './components/TransporterScreen';
-import { DriverScreen } from './components/DriverScreen';
-import { PitchModeModal } from './components/PitchModeModal';
-import { Navbar } from './components/Navbar';
-import { 
-  Radio, 
-  Sparkles, 
-  TrendingUp, 
-  Sliders, 
-  Info, 
-  Play, 
-  Pause, 
-  RotateCcw,
-  CheckCircle2,
-  ShieldCheck,
-  Fuel,
-  Maximize2
-} from 'lucide-react';
-import confetti from 'canvas-confetti';
+import {useEffect,useMemo,useState} from 'react';
+import {onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,signOut,updateProfile} from 'firebase/auth';
+import {collection,onSnapshot,query,where} from 'firebase/firestore';
+import {getFunctions,httpsCallable} from 'firebase/functions';
+import {auth,db,firebaseReady} from './lib/firebase';
+import {Freight,Vehicle,sampleFreights,statusLabel} from './lib/freight';
+import {Truck,MapPin,Package,Search,Plus,Bell,Menu,X,ShieldCheck,LayoutDashboard,ClipboardList,Navigation,Wallet,Users,Settings,LogOut,ArrowRight,Clock,CheckCircle2,AlertCircle,Boxes,Route,Phone,Mail,User,ChevronRight,Zap} from 'lucide-react';
 
-export default function App() {
-  const [activeScreen, setActiveScreen] = useState<ScreenMode>('fretador');
-  const [fleet, setFleet] = useState<Truck[]>(MOCK_TRUCKS);
-  const [selectedTruck, setSelectedTruck] = useState<Truck>(MOCK_TRUCKS[0]);
-  const [opportunities, setOpportunities] = useState<RouteOpportunity[]>(INITIAL_OPPORTUNITIES);
-  const [isSentToDriver, setIsSentToDriver] = useState(true);
-  const [isDetourAccepted, setIsDetourAccepted] = useState(false);
-  const [driverStep, setDriverStep] = useState<'aviso_recebido' | 'aceito_a_caminho' | 'cheguei_recolha' | 'entregue_sucesso'>('aviso_recebido');
-  
-  // 🌟 FUNÇÃO ESTRELA: Raio de busca 5km configurável
-  const [radiusKm, setRadiusKm] = useState<number>(5);
-  const [truckProgress, setTruckProgress] = useState<number>(42); // around Dondo (EN-230)
-  const [isSimulatingMove, setIsSimulatingMove] = useState(false);
-  const [isPitchActive, setIsPitchActive] = useState(false);
-  const [viewLayout, setViewLayout] = useState<'split' | 'single'>('split');
-
-  // Truck auto-progress simulation loop
-  useEffect(() => {
-    if (!isSimulatingMove) return;
-
-    const interval = setInterval(() => {
-      setTruckProgress((prev) => {
-        if (prev >= 98) return 10;
-        return prev + 1;
-      });
-    }, 400);
-
-    return () => clearInterval(interval);
-  }, [isSimulatingMove]);
-
-  // Handler when Fretador sends to driver
-  const handleSendToDriver = (oppIds: string[]) => {
-    setIsSentToDriver(true);
-    setOpportunities((prev) =>
-      prev.map((o) => (oppIds.includes(o.id) ? { ...o, status: 'enviado_ao_motorista' } : o))
-    );
-  };
-
-  // Handler when Motorista accepts detour
-  const handleAcceptDetour = () => {
-    setIsDetourAccepted(true);
-    setOpportunities((prev) =>
-      prev.map((o) => (o.id === 'OPP-01' ? { ...o, status: 'aceito' } : o))
-    );
-  };
-
-  // Reset demo simulation
-  const handleResetSimulation = () => {
-    setIsDetourAccepted(false);
-    setIsSentToDriver(false);
-    setDriverStep('aviso_recebido');
-    setTruckProgress(38);
-    setOpportunities(INITIAL_OPPORTUNITIES);
-    setActiveScreen('cliente');
-  };
-
-  // Handler for actions triggered by 30s Pitch Walkthrough
-  const handlePitchAction = (action: string) => {
-    if (action === 'simulate_client_order') {
-      // client screen action
-    } else if (action === 'simulate_fretador_dispatch') {
-      setIsSentToDriver(true);
-    } else if (action === 'simulate_driver_accept') {
-      setIsDetourAccepted(true);
-      setDriverStep('aceito_a_caminho');
-    } else if (action === 'simulate_driver_delivered') {
-      setDriverStep('entregue_sucesso');
-      confetti({
-        particleCount: 80,
-        spread: 90,
-        origin: { y: 0.6 },
-      });
-    }
-  };
-
-  return (
-    <div className="min-h-screen bg-[#0d0f12] text-zinc-100 flex flex-col font-sans">
-      {/* 1. Header Navigation Bar */}
-      <Navbar
-        activeScreen={activeScreen}
-        onSelectScreen={(s) => setActiveScreen(s)}
-        onOpenPitchMode={() => setIsPitchActive(true)}
-        isPitchActive={isPitchActive}
-        viewLayout={viewLayout}
-        onToggleViewLayout={() => setViewLayout((l) => (l === 'split' ? 'single' : 'split'))}
-      />
-
-      {/* 🌟 2. FUNÇÃO ESTRELA BANNER (Raio 5km & Cálculo de Lucro Extra) */}
-      <div className="bg-gradient-to-r from-zinc-950 via-black to-zinc-950 border-b border-zinc-800/80 px-4 py-2.5">
-        <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-2 px-2.5 py-1 rounded-lg bg-[#FFC300]/15 border border-[#FFC300]/30 text-[#FFC300] font-black">
-              <Radio className="w-3.5 h-3.5 animate-pulse" />
-              <span>FUNÇÃO ESTRELA FRETA JÁ</span>
-            </div>
-            <p className="text-zinc-300 hidden sm:block">
-              Enquanto o camião viaja de <strong>Luanda (A) ➔ Huambo (B)</strong>, o app monitora cargas num raio de{' '}
-              <strong className="text-[#FFC300]">{radiusKm} km</strong> da rota.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-3">
-            {/* Radius Slider */}
-            <div className="flex items-center gap-2 bg-zinc-900 px-2.5 py-1 rounded-lg border border-zinc-800">
-              <span className="text-[11px] text-zinc-400">Raio:</span>
-              <input
-                type="range"
-                min="2"
-                max="10"
-                step="1"
-                value={radiusKm}
-                onChange={(e) => setRadiusKm(Number(e.target.value))}
-                className="w-16 accent-[#FFC300] cursor-pointer"
-                title="Ajustar raio de varredura"
-              />
-              <span className="text-white font-bold font-mono">{radiusKm} km</span>
-            </div>
-
-            {/* Calculated extra profit badge */}
-            <div className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 font-extrabold font-mono">
-              <TrendingUp className="w-3.5 h-3.5" />
-              <span>+350.000 Kz EXTRA</span>
-            </div>
-
-            {/* Simulation Play / Pause Button */}
-            <button
-              onClick={() => setIsSimulatingMove(!isSimulatingMove)}
-              className="p-1.5 rounded-lg bg-zinc-800 hover:bg-zinc-700 text-zinc-200 transition-colors flex items-center gap-1"
-              title={isSimulatingMove ? 'Pausar movimento do camião' : 'Simular camião em movimento'}
-            >
-              {isSimulatingMove ? <Pause className="w-3.5 h-3.5 text-[#FFC300]" /> : <Play className="w-3.5 h-3.5" />}
-              <span className="text-[10px] font-semibold">{isSimulatingMove ? 'Pausar' : 'Andar'}</span>
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* 3. Main Workspace Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-3 sm:p-5 flex flex-col gap-4">
-        {viewLayout === 'split' ? (
-          /* Desktop Split View: Map on Left (or Top on mobile), Active Screen on Right */
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            {/* Left Column: Interactive Map (7 cols) */}
-            <div className="lg:col-span-7 flex flex-col gap-3">
-              <div className="h-[440px] sm:h-[520px] lg:h-[640px] w-full relative shadow-2xl rounded-2xl border border-zinc-800 overflow-hidden">
-                <InteractiveMap
-                  activeScreen={activeScreen}
-                  activeTruck={selectedTruck}
-                  opportunities={opportunities}
-                  show5kmRadius={true}
-                  truckProgress={truckProgress}
-                  isSimulating={isSimulatingMove}
-                  isDetourAccepted={isDetourAccepted}
-                  heightClass="h-full"
-                />
-              </div>
-
-              {/* Map Context Bar */}
-              <div className="bg-zinc-900/90 border border-zinc-800 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-                <div className="flex items-center gap-2">
-                  <span className="text-zinc-400">Camião Selecionado:</span>
-                  <strong className="text-white font-mono">{selectedTruck.plate}</strong>
-                  <span className="text-zinc-500">• {selectedTruck.model}</span>
-                </div>
-                <div className="flex items-center gap-3">
-                  <span className="text-zinc-400">Rota Principal:</span>
-                  <span className="text-blue-400 font-bold">Luanda ➔ Huambo (540 km)</span>
-                  <span className="text-zinc-600">|</span>
-                  <span className="text-zinc-400">Desvio:</span>
-                  <span className="text-[#FF6B00] font-bold">+3.1 km (Dondo)</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Right Column: Active Interactive Screen (5 cols) */}
-            <div className="lg:col-span-5 flex flex-col gap-4">
-              {activeScreen === 'cliente' && (
-                <ClientScreen
-                  onNavigateToFretador={() => setActiveScreen('fretador')}
-                />
-              )}
-
-              {activeScreen === 'fretador' && (
-                <TransporterScreen
-                  fleet={fleet}
-                  selectedTruck={selectedTruck}
-                  onSelectTruck={(t) => setSelectedTruck(t)}
-                  opportunities={opportunities}
-                  onSendToDriver={handleSendToDriver}
-                  onNavigateToDriver={() => setActiveScreen('motorista')}
-                  isSentToDriver={isSentToDriver}
-                />
-              )}
-
-              {activeScreen === 'motorista' && (
-                <DriverScreen
-                  truck={selectedTruck}
-                  opportunity={opportunities[0]}
-                  isDetourAccepted={isDetourAccepted}
-                  onAcceptDetour={handleAcceptDetour}
-                  driverStep={driverStep}
-                  onChangeDriverStep={setDriverStep}
-                  onResetSimulation={handleResetSimulation}
-                />
-              )}
-            </div>
-          </div>
-        ) : (
-          /* Single View Focus: Centered Phone/App Experience */
-          <div className="max-w-2xl mx-auto w-full space-y-4">
-            <div className="h-[280px] w-full relative shadow-xl rounded-2xl border border-zinc-800 overflow-hidden">
-              <InteractiveMap
-                activeScreen={activeScreen}
-                activeTruck={selectedTruck}
-                opportunities={opportunities}
-                show5kmRadius={true}
-                truckProgress={truckProgress}
-                isSimulating={isSimulatingMove}
-                isDetourAccepted={isDetourAccepted}
-                heightClass="h-full"
-              />
-            </div>
-
-            {activeScreen === 'cliente' && (
-              <ClientScreen onNavigateToFretador={() => setActiveScreen('fretador')} />
-            )}
-
-            {activeScreen === 'fretador' && (
-              <TransporterScreen
-                fleet={fleet}
-                selectedTruck={selectedTruck}
-                onSelectTruck={(t) => setSelectedTruck(t)}
-                opportunities={opportunities}
-                onSendToDriver={handleSendToDriver}
-                onNavigateToDriver={() => setActiveScreen('motorista')}
-                isSentToDriver={isSentToDriver}
-              />
-            )}
-
-            {activeScreen === 'motorista' && (
-              <DriverScreen
-                truck={selectedTruck}
-                opportunity={opportunities[0]}
-                isDetourAccepted={isDetourAccepted}
-                onAcceptDetour={handleAcceptDetour}
-                driverStep={driverStep}
-                onChangeDriverStep={setDriverStep}
-                onResetSimulation={handleResetSimulation}
-              />
-            )}
-          </div>
-        )}
-      </main>
-
-      {/* 4. Automated 30-Second Investor Pitch Walkthrough Modal */}
-      <PitchModeModal
-        isOpen={isPitchActive}
-        onClose={() => setIsPitchActive(false)}
-        onSelectScreen={(s) => setActiveScreen(s)}
-        onTriggerAction={handlePitchAction}
-        activeScreen={activeScreen}
-      />
-
-      {/* 5. Footer with Angola Logistical Summary */}
-      <footer className="w-full bg-black border-t border-zinc-900 py-4 px-4 text-center text-xs text-zinc-500">
-        <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>
-            <strong>FRETA JÁ</strong> © 2026 • Plataforma de Logística Pesada Inteligente para Angola (Luanda, Viana, Huambo, Moxico)
-          </span>
-          <div className="flex items-center gap-4 text-[11px]">
-            <span className="text-zinc-400">Design Minimalista Yango (#FFC300)</span>
-            <span>•</span>
-            <span className="text-emerald-400 font-semibold">Tese: Retorno Vazio Zero</span>
-          </div>
-        </div>
-      </footer>
-    </div>
-  );
+type Role='cliente'|'transportador'|'motorista'|'admin';
+const roles:Record<Role,string>={cliente:'Cliente',transportador:'Transportador',motorista:'Motorista',admin:'Administrador'};
+const money=(n:number)=>new Intl.NumberFormat('pt-AO').format(n)+' Kz';
+const initialVehicles:Vehicle[]=[{id:'v1',ownerId:'demo',plate:'LD-00-00-AA',model:'Volvo FH',capacity:35,type:'Plataforma',status:'available',driverName:'Motorista de demonstração',driverPhone:'+244 900 000 000'}];
+export default function App(){
+ const [user,setUser]=useState<any>(null),[authLoading,setAuthLoading]=useState(true),[mode,setMode]=useState<'login'|'register'>('login'),[email,setEmail]=useState(''),[password,setPassword]=useState(''),[fullName,setFullName]=useState(''),[role,setRole]=useState<Role>('cliente'),[activeRole,setActiveRole]=useState<Role>('cliente');
+ const [tab,setTab]=useState('home'),[menu,setMenu]=useState(false),[notice,setNotice]=useState(''),[error,setError]=useState(''),[loading,setLoading]=useState(false);
+ const [freights,setFreights]=useState<Freight[]>(sampleFreights),[vehicles,setVehicles]=useState<Vehicle[]>(initialVehicles),[search,setSearch]=useState(''),[selected,setSelected]=useState<Freight|null>(null);
+ const [origin,setOrigin]=useState('Viana, Luanda'),[destination,setDestination]=useState('Lobito, Benguela'),[cargo,setCargo]=useState('Materiais de construção'),[weight,setWeight]=useState('10'),[vehicle,setVehicle]=useState('Plataforma'),[date,setDate]=useState(''),[price,setPrice]=useState(''),[description,setDescription]=useState('');
+ const [plate,setPlate]=useState(''),[model,setModel]=useState(''),[capacity,setCapacity]=useState('30'),[driverName,setDriverName]=useState(''),[driverPhone,setDriverPhone]=useState('');
+ useEffect(()=>{if(!auth){setAuthLoading(false);return}return onAuthStateChanged(auth,async u=>{setUser(u);if(u){try{const token=await u.getIdTokenResult(true);const r=token.claims.role as string|undefined;setActiveRole(r==='transporter'?'transportador':r==='driver'?'motorista':r==='admin'?'admin':'cliente')}catch{setActiveRole('cliente')}}setAuthLoading(false)})},[]);
+ useEffect(()=>{if(!db||!user)return;const qOpen=query(collection(db,'freights'),where('status','==','open'));const qOwn=query(collection(db,'freights'),where('ownerId','==',user.uid));const qTransporter=query(collection(db,'freights'),where('transporterId','==',user.uid));const unsubscribers=[qOpen,qOwn,qTransporter].map(q=>onSnapshot(q,s=>setFreights(old=>{const map=new Map(old.map(f=>[f.id,f]));s.docs.forEach(d=>map.set(d.id,{id:d.id,...d.data()} as Freight));return [...map.values()].sort((a,b)=>Number(b.createdAt||0)-Number(a.createdAt||0))}),e=>setError('Falha ao sincronizar pedidos: '+e.message)));return()=>unsubscribers.forEach(fn=>fn())},[user]);
+ useEffect(()=>{if(!db||!user)return;const q=query(collection(db,'vehicles'),where('ownerId','==',user.uid));return onSnapshot(q,s=>setVehicles(s.docs.map(d=>({id:d.id,...d.data()} as Vehicle))),e=>setError('Falha ao sincronizar veículos: '+e.message))},[user]);
+ const visible=useMemo(()=>freights.filter(f=>(f.origin+' '+f.destination+' '+f.cargo+' '+f.id).toLowerCase().includes(search.toLowerCase())),[freights,search]);
+ const own=freights.filter(f=>f.ownerId===user?.uid),open=visible.filter(f=>f.status==='open'&&f.ownerId!==user?.uid),myTrips=visible.filter(f=>f.transporterId===user?.uid||f.driverId===user?.uid);
+ const tell=(s:string)=>{setNotice(s);setError('')};
+ async function authenticate(e:React.FormEvent){e.preventDefault();setLoading(true);setError('');try{if(!auth)throw new Error('Firebase ainda não está configurado. Preenche as variáveis VITE_FIREBASE_* no ambiente de execução.');if(mode==='register'){const c=await createUserWithEmailAndPassword(auth,email,password);await updateProfile(c.user,{displayName:fullName});const fns=getFunctions();await httpsCallable(fns,'assignMyRole')({role:role==='transportador'?'transporter':role==='motorista'?'driver':'client'});await c.user.getIdToken(true);setUser(c.user);setActiveRole(role)}else{const c=await signInWithEmailAndPassword(auth,email,password);const token=await c.user.getIdTokenResult(true);const r=token.claims.role as string|undefined;setActiveRole(r==='transporter'?'transportador':r==='driver'?'motorista':r==='admin'?'admin':'cliente');setUser(c.user)}}catch(x:any){setError(x.message||'Não foi possível autenticar.')}finally{setLoading(false)}}
+ async function createFreight(e:React.FormEvent){e.preventDefault();if(!user||!db)return tell('Inicia sessão e configura Firebase para publicar pedidos reais.');setLoading(true);try{const fns=getFunctions();await httpsCallable(fns,'createFreight')({origin,destination,cargo,weight:Number(weight),vehicle,pickupDate:date,price:Number(price)||0,description});setTab('orders');tell('Pedido publicado. Os transportadores podem agora encontrá-lo.')}catch(x:any){setError(x.message)}finally{setLoading(false)}}
+ async function addVehicle(e:React.FormEvent){e.preventDefault();if(!user||!db)return tell('É necessário iniciar sessão com Firebase.');try{const fns=getFunctions();await httpsCallable(fns,'registerVehicle')({plate,model,capacity:Number(capacity),type:vehicle});tell('Veículo registado.')}catch(x:any){setError(x.message)}}
+ async function transition(f:Freight,status:Freight['status']){if(!db||!user)return tell('Operação disponível após configurar Firebase.');try{const fns=getFunctions();if(status==='accepted'){const mine=vehicles.find(v=>v.ownerId===user.uid&&v.status==='available'&&v.capacity>=f.weight);if(!mine)return tell('Regista um veículo disponível com capacidade suficiente antes de aceitar esta carga.');await httpsCallable(fns,'acceptFreight')({freightId:f.id,vehicleId:mine.id})}else{await httpsCallable(fns,'transitionFreight')({freightId:f.id,status})}tell('Estado da operação actualizado.')}catch(x:any){setError(x.message)}}
+ const nav=[['home','Visão geral',LayoutDashboard],['orders',activeRole==='transportador'?'Encontrar cargas':'Pedidos',ClipboardList],['map','Mapa e rotas',MapPin],['fleet','Frota',Truck],['trips','Viagens',Route],['account','Conta e segurança',ShieldCheck]] as const;
+ if(authLoading)return <div className="min-h-screen grid place-items-center text-slate-500">A iniciar FRETA…</div>;
+ if(!user)return <div className="min-h-screen bg-slate-950 text-white grid lg:grid-cols-2"><div className="p-8 lg:p-16 flex flex-col justify-between"><div className="flex items-center gap-3"><div className="bg-blue-600 p-3 rounded-2xl"><Truck/></div><b className="text-2xl tracking-tight">FRETA<span className="text-blue-400">.</span></b></div><div className="max-w-xl py-14"><p className="text-blue-300 uppercase tracking-[.25em] text-xs font-bold">Logística inteligente · Angola</p><h1 className="text-5xl md:text-6xl font-black leading-tight mt-5">A carga encontra o camião. O camião encontra a próxima carga.</h1><p className="text-slate-300 mt-6 text-lg">Contratação de transporte, gestão de frota e oportunidades de retorno numa única plataforma.</p><div className="grid grid-cols-2 gap-3 mt-8">{[['01','Pedidos de frete'],['02','Rede de transportadores'],['03','Gestão de viagens'],['04','Oportunidades de retorno']].map(a=><div className="bg-white/5 border border-white/10 rounded-xl p-4" key={a[0]}><b className="text-blue-300">{a[0]}</b><p className="text-sm mt-2">{a[1]}</p></div>)}</div></div><p className="text-xs text-slate-500">FRETA · Plataforma de transporte de mercadorias</p></div><div className="bg-white text-slate-900 p-6 md:p-14 grid place-items-center"><form onSubmit={authenticate} className="w-full max-w-md space-y-4"><h2 className="text-3xl font-black">{mode==='login'?'Entrar na plataforma':'Criar conta FRETA'}</h2><p className="text-slate-500 text-sm">Acede à tua área de operação.</p>{error&&<p className="bg-red-50 text-red-700 rounded-xl p-3 text-sm">{error}</p>}{mode==='register'&&<><label className="block text-sm font-semibold">Nome completo<input required value={fullName} onChange={e=>setFullName(e.target.value)} className="field mt-1" placeholder="O teu nome"/></label><label className="block text-sm font-semibold">Tipo de conta<select value={role} onChange={e=>setRole(e.target.value as Role)} className="field mt-1"><option value="cliente">Cliente / expedidor</option><option value="transportador">Transportador / empresa</option><option value="motorista">Motorista</option></select></label></>}<label className="block text-sm font-semibold">Email<input type="email" required value={email} onChange={e=>setEmail(e.target.value)} className="field mt-1" placeholder="nome@email.com"/></label><label className="block text-sm font-semibold">Palavra-passe<input type="password" required minLength={6} value={password} onChange={e=>setPassword(e.target.value)} className="field mt-1" placeholder="Mínimo 6 caracteres"/></label><button disabled={loading} className="w-full bg-blue-700 hover:bg-blue-800 text-white rounded-xl p-3.5 font-bold">{loading?'A processar…':mode==='login'?'Entrar':'Criar conta'}</button><button type="button" onClick={()=>setMode(mode==='login'?'register':'login')} className="w-full text-blue-700 text-sm font-bold">{mode==='login'?'Ainda não tens conta? Regista-te':'Já tens conta? Entrar'}</button><p className="text-xs text-slate-400">Autenticação real requer as credenciais Firebase do projecto.</p></form></div></div>;
+ return <div className="min-h-screen bg-[#f3f6fa] text-slate-900"><header className="h-16 bg-white border-b sticky top-0 z-30"><div className="max-w-7xl mx-auto px-4 h-full flex items-center justify-between"><div className="flex items-center gap-3"><button className="md:hidden" onClick={()=>setMenu(!menu)}>{menu?<X/>:<Menu/>}</button><div className="bg-blue-700 text-white rounded-xl p-2"><Truck size={20}/></div><b className="text-xl">FRETA<span className="text-blue-700">.</span></b></div><div className="flex items-center gap-3"><span className="hidden sm:block text-xs text-slate-500">{firebaseReady?'Firebase configurado':'Modo sem Firebase'}</span><span className="text-sm font-semibold">{user.displayName||user.email}</span><button title="Terminar sessão" onClick={()=>auth&&signOut(auth)} className="p-2 hover:bg-slate-100 rounded-lg"><LogOut size={18}/></button></div></div></header><div className="max-w-7xl mx-auto grid md:grid-cols-[230px_1fr] gap-5 p-4 md:p-6"><aside className={`${menu?'block':'hidden'} md:block`}><div className="bg-white rounded-2xl border p-3 md:sticky md:top-20"><p className="px-3 py-3 text-xs uppercase tracking-widest text-slate-400 font-bold">{roles[activeRole]}</p>{nav.map(([id,label,Icon])=><button key={id} onClick={()=>{setTab(id);setMenu(false)}} className={`w-full flex gap-3 items-center p-3 rounded-xl text-sm font-semibold mb-1 ${tab===id?'bg-blue-50 text-blue-700':'text-slate-600 hover:bg-slate-50'}`}><Icon size={18}/>{label}</button>)}<div className="border-t mt-4 pt-4 px-3 text-xs text-slate-400">Conta autenticada</div></div></aside><main className="min-w-0"><div className="flex flex-wrap justify-between gap-3 mb-5"><div><p className="text-xs text-slate-500">Painel operacional</p><h1 className="text-3xl font-black mt-1">{nav.find(n=>n[0]===tab)?.[1]||'FRETA'}</h1><p className="text-sm text-slate-500 mt-1">Gestão de cargas e transporte rodoviário.</p></div>{activeRole==='cliente'&&<button onClick={()=>setTab('new')} className="bg-blue-700 text-white rounded-xl px-4 py-3 font-bold text-sm flex gap-2 items-center"><Plus size={17}/> Solicitar transporte</button>}</div>{notice&&<div className="bg-blue-50 border border-blue-100 text-blue-800 p-3 rounded-xl mb-4 text-sm">{notice}</div>}{error&&<div className="bg-red-50 border border-red-100 text-red-700 p-3 rounded-xl mb-4 text-sm">{error}</div>}
+ {tab==='home'&&<><div className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 mb-5">{[[activeRole==='cliente'?'Os meus pedidos':'Cargas disponíveis',activeRole==='cliente'?own.length:open.length,Package],[ 'Viagens activas',myTrips.filter(f=>f.status!=='delivered').length,Route],['Veículos registados',vehicles.filter(v=>v.ownerId===user.uid).length,Truck],['Estado da plataforma',firebaseReady?'Ligada':'Configuração pendente',ShieldCheck]].map(([label,value,Icon]:any)=><div className="bg-white border rounded-2xl p-4"><Icon className="text-blue-700"/><p className="text-xs text-slate-500 mt-3">{label}</p><b className="text-xl">{value}</b></div>)}</div><div className="grid xl:grid-cols-[1.2fr_.8fr] gap-4"><section className="bg-white border rounded-2xl p-5"><div className="flex justify-between"><h2 className="font-extrabold">Actividade de fretes</h2><button onClick={()=>setTab('orders')} className="text-blue-700 text-xs font-bold">Ver pedidos</button></div>{freights.slice(0,4).map(f=><FreightRow key={f.id} f={f} onOpen={()=>setSelected(f)}/>)}</section><section className="rounded-2xl bg-slate-950 text-white p-5"><Zap className="text-amber-400"/><h2 className="text-2xl font-black mt-4">FRETA Radar</h2><p className="text-slate-300 text-sm mt-2">Identifica cargas compatíveis com a rota e a capacidade disponível dos camiões.</p><div className="mt-5 bg-white/10 rounded-xl p-3 text-sm">Correspondência inicial por origem, destino, tipo e toneladas. Recomendações automáticas evoluem com dados reais de rota.</div><button onClick={()=>setTab('orders')} className="mt-4 text-blue-300 text-sm font-bold">Explorar oportunidades →</button></section></div></>}
+ {tab==='new'&&<section className="bg-white border rounded-2xl p-5 max-w-3xl"><h2 className="font-extrabold text-xl mb-4">Publicar pedido de transporte</h2><form onSubmit={createFreight} className="grid sm:grid-cols-2 gap-4">{[['Origem',origin,setOrigin],['Destino',destination,setDestination],['Tipo de carga',cargo,setCargo],['Peso em toneladas',weight,setWeight],['Veículo necessário',vehicle,setVehicle],['Preço proposto (Kz)',price,setPrice],['Data de recolha',date,setDate]].map(([label,val,fn]:any)=><label className="text-sm font-semibold">{label}<input required value={val} onChange={e=>fn(e.target.value)} className="field mt-1" type={label==='Data de recolha'?'date':label==='Peso em toneladas'||label==='Preço proposto (Kz)'?'number':'text'}/></label>)}<label className="sm:col-span-2 text-sm font-semibold">Detalhes da carga<textarea value={description} onChange={e=>setDescription(e.target.value)} className="field mt-1" rows={3}/></label><button disabled={loading} className="sm:col-span-2 bg-blue-700 text-white p-3 rounded-xl font-bold">Publicar pedido</button></form></section>}
+ {tab==='orders'&&<section className="bg-white border rounded-2xl p-5"><div className="flex flex-wrap justify-between gap-3 mb-4"><div><h2 className="font-extrabold text-lg">{activeRole==='transportador'?'Cargas para transportar':'Pedidos publicados'}</h2><p className="text-xs text-slate-500">Pesquisa e consulta de oportunidades.</p></div><div className="border rounded-xl px-3 flex items-center gap-2"><Search size={16}/><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Pesquisar rota ou carga" className="py-2 outline-none text-sm"/></div></div>{(activeRole==='transportador'?open:visible).map(f=><div key={f.id} className="border rounded-xl p-4 mb-3"><div className="flex flex-wrap justify-between gap-2"><div><p className="text-xs text-blue-700 font-bold">{f.id}</p><h3 className="font-extrabold mt-1">{f.origin} <ArrowRight className="inline" size={15}/> {f.destination}</h3><p className="text-xs text-slate-500 mt-1">{f.cargo} · {f.weight} t · {f.vehicle} · {f.date}</p></div><div className="text-right"><b>{money(f.price)}</b><p className="text-xs text-slate-500">{statusLabel[f.status]}</p></div></div><div className="flex gap-2 mt-4 flex-wrap">{activeRole==='transportador'&&f.status==='open'&&<button onClick={()=>transition(f,'accepted')} className="bg-blue-700 text-white rounded-lg px-3 py-2 text-xs font-bold">Aceitar transporte</button>}<button onClick={()=>setSelected(f)} className="border rounded-lg px-3 py-2 text-xs font-bold">Ver detalhes</button></div></div>)}</section>}
+ {tab==='fleet'&&<section className="bg-white border rounded-2xl p-5"><h2 className="font-extrabold text-xl">Registar veículo</h2><form onSubmit={addVehicle} className="grid sm:grid-cols-2 gap-3 mt-4">{[['Matrícula',plate,setPlate],['Marca e modelo',model,setModel],['Capacidade (ton)',capacity,setCapacity],['Motorista',driverName,setDriverName],['Telefone do motorista',driverPhone,setDriverPhone]].map(([l,v,s]:any)=><label className="text-sm font-semibold">{l}<input required value={v} onChange={e=>s(e.target.value)} className="field mt-1"/></label>)}<button className="bg-blue-700 text-white rounded-xl p-3 font-bold sm:col-span-2">Adicionar veículo</button></form><div className="mt-6">{vehicles.filter(v=>v.ownerId===user.uid).map(v=><div key={v.id} className="border-t py-3 flex items-center gap-3"><Truck className="text-blue-700"/><div className="flex-1"><b>{v.model}</b><p className="text-xs text-slate-500">{v.plate} · {v.capacity} toneladas · {v.driverName}</p></div><span className="text-xs text-emerald-700">{v.status}</span></div>)}</div></section>}
+ {tab==='map'&&<section className="bg-white border rounded-2xl p-5"><h2 className="font-extrabold text-xl mb-3">Mapa de operações</h2><div className="rounded-2xl overflow-hidden border h-[480px]"><iframe title="Mapa OpenStreetMap - Angola" className="w-full h-full" src="https://www.openstreetmap.org/export/embed.html?bbox=11.5%2C-12.8%2C24.1%2C-4.3&layer=mapnik"/></div><p className="text-xs text-slate-500 mt-3">Mapa de referência. O posicionamento GPS em tempo real requer autorização do motorista e integração de localização no dispositivo.</p></section>}
+ {tab==='trips'&&<section className="bg-white border rounded-2xl p-5"><h2 className="font-extrabold text-xl mb-4">Viagens atribuídas</h2>{myTrips.length?myTrips.map(f=><div className="border rounded-xl p-4 mb-3"><b>{f.origin} → {f.destination}</b><p className="text-xs text-slate-500 mt-1">{f.id} · {statusLabel[f.status]}</p><div className="flex flex-wrap gap-2 mt-3">{f.status==='accepted'&&<button onClick={()=>transition(f,'pickup')} className="bg-blue-700 text-white rounded-lg px-3 py-2 text-xs">Cheguei à recolha</button>}{f.status==='pickup'&&<button onClick={()=>transition(f,'in_transit')} className="bg-blue-700 text-white rounded-lg px-3 py-2 text-xs">Iniciar viagem</button>}{f.status==='in_transit'&&<button onClick={()=>transition(f,'delivered')} className="bg-emerald-700 text-white rounded-lg px-3 py-2 text-xs">Confirmar entrega</button>}</div></div>):<p className="text-sm text-slate-500">Ainda não tens viagens atribuídas.</p>}</section>}
+ {tab==='account'&&<section className="bg-white border rounded-2xl p-5"><h2 className="font-extrabold text-xl">Conta e segurança</h2><p className="mt-3 text-sm">Sessão: {user.email}</p><p className="text-sm mt-1">Identidade: {user.uid}</p><p className="text-sm mt-1">Papel activo: {roles[activeRole]}</p><p className="text-xs text-slate-500 mt-4">A autorização de cada operação é validada também nas regras Firestore. A interface não substitui a validação no servidor.</p></section>}
+ </main></div>{selected&&<div className="fixed inset-0 z-50 bg-slate-950/50 p-4 grid place-items-center" onClick={()=>setSelected(null)}><div className="bg-white rounded-2xl p-5 max-w-lg w-full" onClick={e=>e.stopPropagation()}><button onClick={()=>setSelected(null)} className="float-right"><X/></button><p className="text-xs text-blue-700 font-bold">{selected.id}</p><h2 className="text-xl font-black mt-2">{selected.origin} → {selected.destination}</h2><p className="text-sm text-slate-500 mt-2">{selected.cargo} · {selected.weight} toneladas · {selected.vehicle}</p><p className="font-black text-2xl mt-4">{money(selected.price)}</p><p className="text-sm mt-2">{statusLabel[selected.status]}</p></div></div>}</div>;
 }
+function FreightRow({f,onOpen}:{f:Freight;onOpen:()=>void}){return <button onClick={onOpen} className="w-full text-left flex items-center gap-3 border-t py-3"><span className="bg-blue-50 text-blue-700 rounded-xl p-2"><Package/></span><span className="flex-1 min-w-0"><b className="text-sm block truncate">{f.origin} → {f.destination}</b><small className="text-slate-500">{f.cargo} · {f.weight} t</small></span><span className="text-xs text-slate-500">{statusLabel[f.status]}</span><ChevronRight size={16}/></button>}
